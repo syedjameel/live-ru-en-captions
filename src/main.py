@@ -179,6 +179,10 @@ class App:
             device=self.device,
             on_device_change=self._on_device_change,
             on_mute_change=self._on_mute_change,
+            # One shutdown flag for the whole app: Ctrl-C reaches parec before it reaches
+            # capture.stop(), and without this the watchdog revives a reader we are in the
+            # middle of quitting.
+            stop_event=self.stop,
         )
         self.started_at = time.perf_counter()
         self._worker = threading.Thread(target=self._worker_loop, name="pipeline", daemon=True)

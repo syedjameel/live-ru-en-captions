@@ -27,8 +27,7 @@ Then either launch **RU→EN Captions** from your apps menu, or:
 
 ### Requirements
 
-- **Linux with PulseAudio or PipeWire** (`parec`, `pactl`). Capture is loopback-based, so
-  macOS/Windows would need a different backend (BlackHole / WASAPI loopback).
+- **Linux with PulseAudio or PipeWire** (`parec`, `pactl`). See [Platforms](#platforms).
 - **Python 3.10+**
 - **NVIDIA GPU, ~2.5GB free VRAM.** It runs on CPU but far too slowly for live use.
 
@@ -239,6 +238,39 @@ text is append-only and never rewritten — plus the two regressions that caused
 loss. `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` is needed if ROS is on your `PYTHONPATH`.
 
 Anything needing a GPU lives in `--selftest` instead.
+
+## Platforms
+
+| | |
+|---|---|
+| **Linux** (PulseAudio / PipeWire) | **Supported.** This is what it is developed and tested on. |
+| **Windows** (WASAPI loopback) | **Not yet.** The seam exists; the backend does not. |
+| **macOS** | No. CoreAudio has no loopback; it needs a virtual device such as BlackHole. |
+
+Capture lives behind one contract, so adding a platform means writing one file:
+
+```
+LoopbackCapture (supervisor.py)   platform-independent: blocks, ring, respawn,
+        |                         device-moved, muted
+        +-- Devices  }  base.py protocols
+        +-- Reader   }
+                |
+                +-- pulse.py    PulseAudio / PipeWire  (Linux)    implemented
+                +-- wasapi.py   WASAPI loopback        (Windows)  not yet
+```
+
+Everything above capture — VAD, ASR, MT, overlay, GUI — is already platform-independent,
+and every Windows dependency has a `win_amd64` wheel (ctranslate2, onnxruntime,
+PyAudioWPatch, soxr, nvidia-cublas/cudnn). So the port is real work, not a rewrite.
+
+**Why `wasapi.py` is empty rather than written-but-untested:** every real bug in this
+stack has had the same shape — everything reports success and no audio arrives. A raw pipe
+read that discarded short reads captured *zero bytes* from a real Bluetooth device while
+passing 19 tests, a wav pipeline, and a null-sink live test. Silero returned 0.001 for all
+input until cross-checked against Whisper. A muted mic captured flawlessly at the full byte
+rate. None of those were findable by reading code. A backend nobody has run is not support,
+so the file documents the contract, the traps (resampling is yours again — PulseAudio's
+server-side conversion is a gift, not a property of audio), and how to verify it.
 
 ## Licenses and attribution
 
