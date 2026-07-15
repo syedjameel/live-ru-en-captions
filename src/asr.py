@@ -54,12 +54,23 @@ RATE = 16000
 #   "добро пожаловать"     - "welcome"
 #   "корректор"            - an ordinary word
 # Blocking those would delete real speech, which is worse than the artifact they'd catch.
+# Shorter forms are included so a still-growing partial is caught before it completes:
+# "сделал DimaTorzok" reached the screen live because only the full phrase matched. The
+# bare tokens are safe to block precisely because they are nonsense no Russian speaker
+# will ever utter -- unlike "спасибо" or "продолжение", which are ordinary words.
 HALLUCINATIONS = [
     "субтитры сделал dimatorzok",
     "субтитры делал dimatorzok",
     "субтитры создавал dimatorzok",
     "субтитры сделал димасторзок",
     "субтитры создавал димасторзок",
+    "сделал dimatorzok",
+    "делал dimatorzok",
+    "создавал dimatorzok",
+    "сделал димасторзок",
+    "создавал димасторзок",
+    "dimatorzok",
+    "димасторзок",
     "редактор субтитров",
     "продолжение следует",
     "спасибо за просмотр",
@@ -69,9 +80,16 @@ HALLUCINATIONS = [
     "все права защищены",
 ]
 
-# Word-tuple form, for stripping a phrase out of a word sequence while keeping the real
-# speech on either side of it.
-_HALLUCINATION_TOKENS = [tuple(h.split()) for h in HALLUCINATIONS]
+# Word-tuple form, for cutting a phrase out of a word sequence while keeping the real
+# speech either side of it.
+#
+# Sorted LONGEST FIRST, which is load-bearing: strip the bare "dimatorzok" first and
+# "субтитры сделал dimatorzok" can never match afterwards, leaving "Субтитры сделал"
+# stranded on screen. Longest-first means the most specific phrase always wins, and the
+# order of the literal above stops mattering.
+_HALLUCINATION_TOKENS = sorted(
+    (tuple(h.split()) for h in HALLUCINATIONS), key=len, reverse=True
+)
 
 _PUNCT = re.compile(r"[^\w\s]", re.UNICODE)
 _SPACE = re.compile(r"\s+", re.UNICODE)
@@ -103,6 +121,8 @@ def strip_hallucinations(text: str) -> str:
     if not text.strip():
         return text
     out = text
+    # _HALLUCINATION_TOKENS is longest-first; that ordering matters here for the same
+    # reason it does in the word path (see its definition).
     for phrase in _HALLUCINATION_TOKENS:
         # Tolerate the punctuation/casing Whisper sprinkles between and after the words.
         pattern = r"[\s,.\-–—…]*".join(re.escape(w) for w in phrase)

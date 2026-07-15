@@ -188,10 +188,16 @@ class LoopbackCapture:
         on_block: Callable[[np.ndarray], None],
         device: str = "@DEFAULT_MONITOR@",
         on_device_change: Optional[Callable[[str], None]] = None,
+        on_mute_change: Optional[Callable[[bool], None]] = None,
     ):
         self.on_block = on_block
         self.device = device
         self.on_device_change = on_device_change
+        # Fires on every mute TRANSITION, not just at startup. Checking once and never
+        # again means the warning goes stale the moment the user acts on it -- the app
+        # keeps insisting the source is muted after they unmuted it, which is worse than
+        # not warning at all.
+        self.on_mute_change = on_mute_change
         self.ring = RingBuffer()
 
         self._proc: Optional[subprocess.Popen] = None
@@ -200,7 +206,16 @@ class LoopbackCapture:
         self._sink = None
         self._threads: list[threading.Thread] = []
         self._idle_noted = False
+        self._muted: Optional[bool] = None
+        # Primed so the first watchdog tick checks immediately (~0.5s) instead of waiting
+        # out the 2s interval. Lets the watchdog be the single owner of mute reporting --
+        # a separate check at startup just double-reports the same state.
+        self._mute_tick = 4
         self.respawns = 0
+
+    @property
+    def muted(self) -> Optional[bool]:
+        return self._muted
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -255,6 +270,28 @@ class LoopbackCapture:
         if self.on_device_change:
             self.on_device_change(why)
 
+    def _check_mute(self) -> None:
+        """Poll for mute transitions in both directions.
+
+        Every ~2s rather than every watchdog tick: each check is a pactl subprocess, and
+        nobody toggles mute often enough to need 2Hz. Reporting the un-mute matters as
+        much as reporting the mute -- a warning that never clears is a lie the moment the
+        user fixes the thing it complained about.
+        """
+        self._mute_tick += 1
+        if self._mute_tick < 4:
+            return
+        self._mute_tick = 0
+
+        m = source_muted(resolve_device(self.device))
+        if m is None or m == self._muted:
+            return
+        first = self._muted is None
+        self._muted = m
+        if self.on_mute_change and not (first and not m):
+            # Stay quiet about the ordinary case of starting out unmuted.
+            self.on_mute_change(m)
+
     # -- threads -----------------------------------------------------------
 
     def _read_loop(self) -> None:
@@ -293,6 +330,7 @@ class LoopbackCapture:
         a device vanishing."""
         while not self._stop.is_set():
             time.sleep(0.5)
+            self._check_mute()
             if self._proc and self._proc.poll() is not None:
                 self._respawn("parec exited")
                 continue

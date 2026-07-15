@@ -230,6 +230,18 @@ def test_strip_keeps_real_speech_around_an_artifact():
     assert "dimatorzok" not in out2.lower()
 
 
+def test_partial_artifact_caught_before_the_phrase_completes():
+    """Regression: the grey tier rendered "сделал DimaTorzok" live, because the blocklist
+    only matched the complete phrase and a growing partial had not reached it yet."""
+    assert is_hallucination("сделал DimaTorzok")
+    assert is_hallucination("DimaTorzok")
+    assert strip_hallucinations("Температура атмосферы. сделал DimaTorzok").strip() == (
+        "Температура атмосферы."
+    )
+    kept, removed = strip_hallucination_words([W("температура", 0.0), W("DimaTorzok", 0.3)])
+    assert removed == 1 and keys(kept) == ["температура"]
+
+
 def test_strip_leaves_clean_speech_untouched():
     clean = "Мы вчера в Москве были на конференции."
     assert strip_hallucinations(clean) == clean

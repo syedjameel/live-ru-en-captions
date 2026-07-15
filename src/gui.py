@@ -17,6 +17,7 @@ Threading is the whole story here and it is easy to get wrong:
 import logging
 import queue
 import threading
+import time
 import tkinter as tk
 from typing import List, Optional, Tuple
 
@@ -58,6 +59,8 @@ class ControlWindow:
         self.app = None
         self.overlay = None
         self._booting = False
+        self._closing = False
+        self._muted: Optional[bool] = None
 
         self.root = tk.Tk()
         self.root.title("RU→EN Captions")
@@ -66,7 +69,9 @@ class ControlWindow:
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self._build(defaults)
+        self._device_hint(None)
         self.root.after(80, self._pump)
+        threading.Thread(target=self._mute_watch_loop, daemon=True).start()
 
     # -- layout ------------------------------------------------------------
 
@@ -85,19 +90,39 @@ class ControlWindow:
                          activeforeground="#0b0b0f", relief="flat")
         return m
 
-    def _device_hint(self):
+    def _selected_name(self) -> str:
+        return self._label_to_name.get(self.var_device.get(), "@DEFAULT_MONITOR@")
+
+    def _mute_watch_loop(self):
+        """Poll the selected source's mute state on a worker thread.
+
+        The hint must react to the user unmuting in system settings, and it has to work
+        before Start too -- when there is no capture supervisor running to tell us. Each
+        check shells out to pactl, so it stays off the Tk thread and runs at 1s rather
+        than at the UI's 80ms tick.
+        """
+        while not self._closing:
+            name = self._selected_name()
+            try:
+                m = source_muted(resolve_device(name))
+            except Exception:
+                m = None
+            self._q.put(("mute", name, m))
+            time.sleep(1.0)
+
+    def _device_hint(self, muted: Optional[bool] = None):
         """Say plainly what the chosen source will sound like.
 
-        A mic is a legitimate choice (someone speaking in the room) but it IS worse
-        input, and the user should hear that from us rather than discover it as
+        A mic is a legitimate choice -- someone speaking Russian in the room -- but it IS
+        worse input, and that should come from us rather than be discovered as
         mysteriously worse captions.
         """
-        name = self._label_to_name.get(self.var_device.get(), "")
-        is_mic = bool(name) and name != "@DEFAULT_MONITOR@" and ".monitor" not in name
+        name = self._selected_name()
+        is_mic = name != "@DEFAULT_MONITOR@" and ".monitor" not in name
 
         # Mute first: it is the difference between "worse captions" and "no captions at
         # all", and it is invisible everywhere else.
-        if source_muted(resolve_device(name)):
+        if muted:
             self.lbl_device_hint.config(
                 text="⚠ this source is MUTED — unmute it or you will get no captions",
                 fg="#e0574a")
@@ -134,8 +159,9 @@ class ControlWindow:
         self.lbl_device_hint = tk.Label(r2, text="", bg=BG, fg=DIM, anchor="w",
                                         font=("DejaVu Sans", 8))
         self.lbl_device_hint.pack(side="left")
-        self.var_device.trace_add("write", lambda *_: self._device_hint())
-        self._device_hint()
+        # Selecting a different source: show the mic/system hint immediately, and let the
+        # watcher fill in mute state on its next tick rather than blocking the UI on pactl.
+        self.var_device.trace_add("write", lambda *_: self._device_hint(self._muted))
 
         r = row("Model")
         self.var_model = tk.StringVar(value=d.model)
@@ -210,6 +236,13 @@ class ControlWindow:
                     self.txt.insert("end", a.strip() + "\n", "en")
                     self.txt.see("end")
                     self.txt.config(state="disabled")
+                elif kind == "mute":
+                    # Only refresh if it still describes what is selected -- a stale
+                    # answer for a source the user has already moved on from would
+                    # reintroduce exactly the staleness this fixes.
+                    if a == self._selected_name() and b != self._muted:
+                        self._muted = b
+                        self._device_hint(b)
                 elif kind == "booted":
                     self._booting = False
                     self.btn_stop.config(state="normal")
@@ -290,6 +323,7 @@ class ControlWindow:
         self._reset_buttons()
 
     def _on_close(self):
+        self._closing = True
         self.stop_event.set()
         if self.app:
             self._stop()

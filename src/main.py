@@ -37,7 +37,7 @@ from typing import Optional
 import numpy as np
 
 from .asr import AsrConfig
-from .capture import LoopbackCapture, RATE, default_sink, resolve_device, source_muted
+from .capture import LoopbackCapture, RATE, default_sink, resolve_device
 from .pipeline import Pipeline
 from .render import Renderer
 from .vad import FRAME_SAMPLES
@@ -71,6 +71,7 @@ class App:
         self.frames_dropped = 0
         self.started_at = 0.0
         self._lagging = False
+        self._sink_label: Optional[str] = None
 
     # -- audio in ----------------------------------------------------------
 
@@ -87,6 +88,20 @@ class App:
                     "audio queue full (%d frames dropped) - pipeline cannot keep up",
                     self.frames_dropped,
                 )
+
+    def _on_mute_change(self, muted: bool) -> None:
+        """Called on every transition, so the warning clears when the user acts on it."""
+        dev = resolve_device(self.device) or self.device
+        if muted:
+            self.render.notice(f"{dev} is MUTED — no captions until you unmute it")
+            if self.overlay:
+                self.overlay.push_notice("source is muted — no audio")
+            self._status(f"⚠ muted: {dev}")
+        else:
+            self.render.info("source unmuted — listening")
+            if self.overlay:
+                self.overlay.push_notice("")
+            self._status(f"listening ({self._sink_label or dev})")
 
     def _on_device_change(self, why: str) -> None:
         # Without this the sink moving under us looks exactly like the meeting going
@@ -160,24 +175,18 @@ class App:
             on_block=self._on_block,
             device=self.device,
             on_device_change=self._on_device_change,
+            on_mute_change=self._on_mute_change,
         )
         self.started_at = time.perf_counter()
         self._worker = threading.Thread(target=self._worker_loop, name="pipeline", daemon=True)
         self._worker.start()
         self.capture.start()
-
-        # A muted source captures flawlessly and yields digital silence: bytes flow, no
-        # error fires, and no caption ever appears. Say so rather than let it look like
-        # the translator is broken.
-        dev = resolve_device(self.device)
-        if source_muted(dev):
-            msg = f"{dev} is MUTED — no captions until you unmute it"
-            self.render.notice(msg)
-            if self.overlay:
-                self.overlay.push_notice("source is muted — no audio")
-            self._status(f"⚠ muted: {dev}")
-        else:
-            self._status(f"listening ({sink})")
+        self._sink_label = sink
+        self._status(f"listening ({sink})")
+        # Mute is reported by the capture supervisor's watchdog, not checked here: it
+        # owns the state, fires on every transition in both directions, and its first
+        # check lands within ~0.5s. Checking here as well just reports the same thing
+        # twice.
 
     def run(self) -> int:
         self.start()
