@@ -1,0 +1,13 @@
+# Fetched/built by install.sh, ~250MB. Not source.
+models/
+
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# Editor config (this box's ROS/C++ IntelliSense setup; not part of the project)
+.vscode/

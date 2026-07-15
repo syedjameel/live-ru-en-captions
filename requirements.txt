@@ -1,0 +1,22 @@
+# Frozen runtime dependencies. Exact pins on purpose: this stack has several
+# version-sensitive edges (CTranslate2 <-> the CUDA wheels' soname, faster-whisper <->
+# ctranslate2's ABI), and a silent minor bump can turn into "libcublas.so.12 not found"
+# or a model that loads but decodes garbage.
+#
+# NOT here, deliberately:
+#   torch / transformers - needed ONLY to convert the MT model once, at install time.
+#                          install.sh installs them, converts, then removes them.
+#   silero-vad           - its wrapper imports torchaudio (and thus torch). We download
+#                          the 2.3MB .onnx directly instead and drive it via onnxruntime.
+
+ctranslate2==4.8.1
+faster-whisper==1.2.1
+numpy==2.2.6
+onnxruntime==1.23.2
+sentencepiece==0.2.2
+
+# CUDA runtime. This machine class has the driver but no system CUDA toolkit, so the
+# libraries come from wheels and src/cuda_libs.py preloads them by absolute path.
+nvidia-cublas-cu12==12.9.2.10
+nvidia-cudnn-cu12==9.24.0.43
+nvidia-cuda-nvrtc-cu12==12.9.86

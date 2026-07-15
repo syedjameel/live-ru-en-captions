@@ -1,0 +1,35 @@
+[project]
+name = "live-ru-en-captions"
+version = "1.0.0"
+description = "Local live Russian to English captions from system loopback audio"
+requires-python = ">=3.10"
+
+# Kept in lockstep with requirements.txt, which carries the reasoning for the pins.
+dependencies = [
+    "ctranslate2==4.8.1",
+    "faster-whisper==1.2.1",
+    "numpy==2.2.6",
+    "onnxruntime==1.23.2",
+    "sentencepiece==0.2.2",
+    "nvidia-cublas-cu12==12.9.2.10",
+    "nvidia-cudnn-cu12==9.24.0.43",
+    "nvidia-cuda-nvrtc-cu12==12.9.86",
+]
+
+[project.optional-dependencies]
+# Only for converting the MT model to CTranslate2, once, at install time.
+build = ["torch==2.13.0", "transformers==5.13.1"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+ru-en-captions = "src.main:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
