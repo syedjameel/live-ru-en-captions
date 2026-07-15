@@ -16,13 +16,12 @@ Threading is the whole story here and it is easy to get wrong:
 
 import logging
 import queue
-import subprocess
 import threading
 import tkinter as tk
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from .asr import AsrConfig
-from .capture import default_sink
+from .capture import list_sources, resolve_device, source_muted
 
 log = logging.getLogger(__name__)
 
@@ -35,19 +34,21 @@ DIM = "#8a8f98"
 ACCENT = "#4a9eff"
 
 
-def list_monitor_sources() -> List[str]:
-    """Monitors capture what you HEAR; plain sources are microphones."""
-    out = ["@DEFAULT_MONITOR@"]
-    try:
-        p = subprocess.run(["pactl", "list", "sources", "short"],
-                           capture_output=True, text=True, timeout=2)
-        for line in p.stdout.splitlines():
-            parts = line.split("\t")
-            if len(parts) >= 2 and ".monitor" in parts[1]:
-                out.append(parts[1])
-    except (subprocess.SubprocessError, OSError):
-        pass
-    return out
+DEFAULT_LABEL = "System audio · follows default output"
+
+
+def device_choices() -> List[Tuple[str, str]]:
+    """(label, pulse source name), monitors first, microphones after.
+
+    Microphones are offered on purpose -- a Russian speaker in the room is a real case,
+    and parec does not care which kind of source it reads. They are listed second, and
+    labelled, because system audio is materially more accurate: a monitor tap is the
+    clean digital signal, a mic adds room echo, AGC and everything else in the room.
+    """
+    mons, mics = [], []
+    for s in list_sources():
+        (mons if s.is_monitor else mics).append((s.label, s.name))
+    return [(DEFAULT_LABEL, "@DEFAULT_MONITOR@")] + mons + mics
 
 
 class ControlWindow:
@@ -84,6 +85,30 @@ class ControlWindow:
                          activeforeground="#0b0b0f", relief="flat")
         return m
 
+    def _device_hint(self):
+        """Say plainly what the chosen source will sound like.
+
+        A mic is a legitimate choice (someone speaking in the room) but it IS worse
+        input, and the user should hear that from us rather than discover it as
+        mysteriously worse captions.
+        """
+        name = self._label_to_name.get(self.var_device.get(), "")
+        is_mic = bool(name) and name != "@DEFAULT_MONITOR@" and ".monitor" not in name
+
+        # Mute first: it is the difference between "worse captions" and "no captions at
+        # all", and it is invisible everywhere else.
+        if source_muted(resolve_device(name)):
+            self.lbl_device_hint.config(
+                text="⚠ this source is MUTED — unmute it or you will get no captions",
+                fg="#e0574a")
+        elif is_mic:
+            self.lbl_device_hint.config(
+                text="microphone: picks up the room — expect lower accuracy than system audio",
+                fg="#d9a441")
+        else:
+            self.lbl_device_hint.config(
+                text="system audio: captures what you hear — cleanest signal", fg=DIM)
+
     def _build(self, d):
         pad = {"padx": 14, "pady": 6}
         top = tk.Frame(self.root, bg=BG)
@@ -96,11 +121,21 @@ class ControlWindow:
             return f
 
         r = row("Audio")
-        self.var_device = tk.StringVar(value=d.device)
-        self.opt_device = self._menu_button(r, self.var_device, list_monitor_sources(), 34)
+        self._choices = device_choices()
+        self._label_to_name = dict(self._choices)
+        labels = [c[0] for c in self._choices]
+        # Honour --device if it names a real source; otherwise fall back to the default.
+        initial = next((lbl for lbl, n in self._choices if n == d.device), labels[0])
+        self.var_device = tk.StringVar(value=initial)
+        self.opt_device = self._menu_button(r, self.var_device, labels, 44)
         self.opt_device.pack(side="left")
-        tk.Label(r, text="monitors capture what you hear", bg=BG, fg=DIM,
-                 font=("DejaVu Sans", 8)).pack(side="left", padx=8)
+
+        r2 = row("")
+        self.lbl_device_hint = tk.Label(r2, text="", bg=BG, fg=DIM, anchor="w",
+                                        font=("DejaVu Sans", 8))
+        self.lbl_device_hint.pack(side="left")
+        self.var_device.trace_add("write", lambda *_: self._device_hint())
+        self._device_hint()
 
         r = row("Model")
         self.var_model = tk.StringVar(value=d.model)
@@ -217,7 +252,9 @@ class ControlWindow:
             if self.overlay:
                 self.overlay.start_pump()
 
-        self.app = App(cfg, self.var_device.get(), self.var_source.get(),
+        # The dropdown shows a human label; parec needs the pulse source name.
+        device = self._label_to_name.get(self.var_device.get(), "@DEFAULT_MONITOR@")
+        self.app = App(cfg, device, self.var_source.get(),
                        overlay=self.overlay, on_status=self._status_cb,
                        on_caption=self._caption_cb)
         self.app.stop = self.stop_event

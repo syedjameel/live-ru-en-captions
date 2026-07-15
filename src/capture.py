@@ -16,7 +16,8 @@ import subprocess
 import threading
 import time
 from collections import deque
-from typing import Callable, Optional
+from dataclasses import dataclass
+from typing import Callable, List, Optional
 
 import numpy as np
 
@@ -39,12 +40,94 @@ def default_sink() -> Optional[str]:
         return None
 
 
+@dataclass
+class Source:
+    """A PulseAudio capture source.
+
+    is_monitor separates the two things you can point this at, and they behave very
+    differently. A monitor taps what the machine is PLAYING: clean, digital, exactly what
+    the meeting app emitted. A real input is a MICROPHONE: room echo, AGC, and everything
+    else audible in the room. Both work; the monitor is materially more accurate.
+    """
+
+    name: str
+    description: str
+    is_monitor: bool
+
+    @property
+    def label(self) -> str:
+        d = self.description
+        if self.is_monitor and d.lower().startswith("monitor of "):
+            d = d[len("monitor of ") :]
+        return f"{'System audio' if self.is_monitor else 'Microphone'} · {d}"
+
+
+def list_sources() -> List[Source]:
+    """Every capture source, with names a human recognises.
+
+    Parsed from `pactl list sources`, not `short`: only the long form carries Description
+    and `Monitor of Sink:`, and the latter is `n/a` for a real microphone. That is the
+    reliable way to tell a mic from a monitor -- matching ".monitor" in the source name is
+    a guess about naming conventions that happens to hold here.
+    """
+    try:
+        p = subprocess.run(
+            ["pactl", "list", "sources"], capture_output=True, text=True, timeout=3
+        )
+    except (subprocess.SubprocessError, OSError):
+        return []
+
+    out: List[Source] = []
+    name = desc = mon = None
+
+    def flush():
+        if name:
+            out.append(Source(name, desc or name, mon not in (None, "n/a")))
+
+    for raw in p.stdout.splitlines():
+        line = raw.strip()
+        if line.startswith("Source #"):
+            flush()
+            name = desc = mon = None
+        elif line.startswith("Name:"):
+            name = line[len("Name:") :].strip()
+        elif line.startswith("Description:"):
+            desc = line[len("Description:") :].strip()
+        elif line.startswith("Monitor of Sink:"):
+            mon = line[len("Monitor of Sink:") :].strip()
+    flush()
+    return out
+
+
 def resolve_device(device: str) -> Optional[str]:
     """Turn @DEFAULT_MONITOR@ into the concrete source name it currently points at."""
     if device != "@DEFAULT_MONITOR@":
         return device
     sink = default_sink()
     return f"{sink}.monitor" if sink else None
+
+
+def source_muted(name: Optional[str]) -> Optional[bool]:
+    """Is this source muted? None if unknown.
+
+    Worth checking before blaming the pipeline: a muted mic captures perfectly and
+    delivers digital silence. The app reports "listening", bytes flow at the full rate,
+    nothing errors -- and no caption ever appears. Exactly the kind of failure that looks
+    like a bug in everything except the one thing that is actually wrong.
+    """
+    if not name:
+        return None
+    try:
+        out = subprocess.run(["pactl", "get-source-mute", name],
+                             capture_output=True, text=True, timeout=2)
+    except (subprocess.SubprocessError, OSError):
+        return None
+    txt = out.stdout.strip().lower()
+    if "yes" in txt:
+        return True
+    if "no" in txt:
+        return False
+    return None
 
 
 def source_state(name: Optional[str]) -> Optional[str]:

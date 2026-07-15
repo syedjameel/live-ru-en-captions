@@ -37,7 +37,7 @@ from typing import Optional
 import numpy as np
 
 from .asr import AsrConfig
-from .capture import LoopbackCapture, RATE, default_sink
+from .capture import LoopbackCapture, RATE, default_sink, resolve_device, source_muted
 from .pipeline import Pipeline
 from .render import Renderer
 from .vad import FRAME_SAMPLES
@@ -165,7 +165,19 @@ class App:
         self._worker = threading.Thread(target=self._worker_loop, name="pipeline", daemon=True)
         self._worker.start()
         self.capture.start()
-        self._status(f"listening ({sink})")
+
+        # A muted source captures flawlessly and yields digital silence: bytes flow, no
+        # error fires, and no caption ever appears. Say so rather than let it look like
+        # the translator is broken.
+        dev = resolve_device(self.device)
+        if source_muted(dev):
+            msg = f"{dev} is MUTED — no captions until you unmute it"
+            self.render.notice(msg)
+            if self.overlay:
+                self.overlay.push_notice("source is muted — no audio")
+            self._status(f"⚠ muted: {dev}")
+        else:
+            self._status(f"listening ({sink})")
 
     def run(self) -> int:
         self.start()
@@ -220,17 +232,22 @@ class App:
 
 
 def list_devices() -> int:
-    import subprocess
+    from .capture import list_sources
 
-    out = subprocess.run(["pactl", "list", "sources", "short"], capture_output=True, text=True)
-    print("PulseAudio sources (monitors capture what you HEAR):\n")
-    for line in out.stdout.strip().splitlines():
-        parts = line.split("\t")
-        if len(parts) >= 2:
-            mark = "  <- monitor" if ".monitor" in parts[1] else ""
-            print(f"  {parts[1]}{mark}")
+    srcs = list_sources()
+    print("\nSystem audio — what this machine is playing (cleanest signal):\n")
+    print(f"  {'@DEFAULT_MONITOR@':<52} follows the default output  [default]")
+    for s in (x for x in srcs if x.is_monitor):
+        print(f"  {s.name:<52} {s.label.split(' · ', 1)[-1]}")
+
+    mics = [x for x in srcs if not x.is_monitor]
+    if mics:
+        print("\nMicrophones — the room. Works, but expect lower accuracy:\n")
+        for s in mics:
+            print(f"  {s.name:<52} {s.description}")
+
     print(f"\ndefault sink: {default_sink()}")
-    print("default:      @DEFAULT_MONITOR@  (follows the default sink)")
+    print("\nuse:  ru-en-captions --device <name>\n")
     return 0
 
 
