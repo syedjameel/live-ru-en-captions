@@ -51,13 +51,14 @@ AUDIO_QUEUE_MAX = 1000
 
 class App:
     def __init__(self, cfg: AsrConfig, device: str, show_source: bool, overlay=None,
-                 on_status=None, on_caption=None):
+                 on_status=None, on_caption=None, on_partial=None):
         self.render = Renderer(show_source=show_source)
         self.overlay = overlay  # optional on-screen bar; terminal output is unaffected
-        # Optional sinks for a GUI. Both are called from worker threads, so anything
+        # Optional sinks for a GUI. All are called from worker threads, so anything
         # touching a toolkit must marshal to its own thread.
         self.on_status = on_status
-        self.on_caption = on_caption
+        self.on_caption = on_caption    # committed: permanent, append-only
+        self.on_partial = on_partial    # provisional: replaces itself, may reshuffle
         self.audio_q: queue.Queue = queue.Queue(maxsize=AUDIO_QUEUE_MAX)
         self.stop = threading.Event()
         self.device = device
@@ -136,6 +137,8 @@ class App:
                 self.render.partial(upd.partial_en)
                 if self.overlay:
                     self.overlay.push_partial(upd.partial_en)
+                if self.on_partial:
+                    self.on_partial(upd.partial_en)
             self._check_lag()
 
     def _check_lag(self) -> None:

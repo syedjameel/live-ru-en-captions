@@ -31,6 +31,7 @@ MODELS = ["large-v3-turbo", "large-v3", "medium", "small"]
 BG = "#16171d"
 FIELD = "#22242c"
 FG = "#e8e9ed"
+FG_PARTIAL = "#8a8f98"   # same grey as the overlay: provisional text reads as provisional
 DIM = "#8a8f98"
 ACCENT = "#4a9eff"
 
@@ -213,6 +214,40 @@ class ControlWindow:
         sb.config(command=self.txt.yview)
         self.txt.tag_configure("ru", foreground=DIM, font=("DejaVu Sans", 9))
         self.txt.tag_configure("en", foreground=FG)
+        self.txt.tag_configure("partial", foreground=FG_PARTIAL, font=("DejaVu Sans", 11, "italic"))
+
+        # Marks where the provisional text begins. Everything before it is committed and
+        # never touched again; from here to the end is the grey partial, rewritten in
+        # place on every update -- the same shape the terminal gets from '\r'. Left
+        # gravity so committed text inserted at the mark pushes it along rather than
+        # landing inside the partial region.
+        self.txt.mark_set("partial_start", "end-1c")
+        self.txt.mark_gravity("partial_start", "left")
+        self.txt.config(state="disabled")
+
+    def _clear_partial(self):
+        self.txt.delete("partial_start", "end-1c")
+
+    def _show_partial(self, text: str):
+        """Grey, volatile. Replaced wholesale -- it reshuffles because the sentence's
+        meaning genuinely is not settled yet, and saying so is the point."""
+        self.txt.config(state="normal")
+        self._clear_partial()
+        if text:
+            self.txt.insert("end", text, "partial")
+        self.txt.see("end")
+        self.txt.config(state="disabled")
+
+    def _show_committed(self, en: str, ru: Optional[str]):
+        """White, permanent. The partial it grew out of is dropped first, so the grey
+        line visibly firms up into white rather than being duplicated."""
+        self.txt.config(state="normal")
+        self._clear_partial()
+        if self.var_source.get() and ru:
+            self.txt.insert("end", ru.strip() + "\n", "ru")
+        self.txt.insert("end", en.strip() + "\n", "en")
+        self.txt.mark_set("partial_start", "end-1c")
+        self.txt.see("end")
         self.txt.config(state="disabled")
 
     # -- thread-safe sinks (called from pipeline threads) ------------------
@@ -223,6 +258,9 @@ class ControlWindow:
     def _caption_cb(self, en, ru):
         self._q.put(("caption", en, ru))
 
+    def _partial_cb(self, en):
+        self._q.put(("partial_text", en, None))
+
     def _pump(self):
         try:
             while True:
@@ -230,12 +268,9 @@ class ControlWindow:
                 if kind == "status":
                     self.lbl_status.config(text=a)
                 elif kind == "caption":
-                    self.txt.config(state="normal")
-                    if self.var_source.get() and b:
-                        self.txt.insert("end", b.strip() + "\n", "ru")
-                    self.txt.insert("end", a.strip() + "\n", "en")
-                    self.txt.see("end")
-                    self.txt.config(state="disabled")
+                    self._show_committed(a, b)
+                elif kind == "partial_text":
+                    self._show_partial(a)
                 elif kind == "mute":
                     # Only refresh if it still describes what is selected -- a stale
                     # answer for a source the user has already moved on from would
@@ -289,7 +324,7 @@ class ControlWindow:
         device = self._label_to_name.get(self.var_device.get(), "@DEFAULT_MONITOR@")
         self.app = App(cfg, device, self.var_source.get(),
                        overlay=self.overlay, on_status=self._status_cb,
-                       on_caption=self._caption_cb)
+                       on_caption=self._caption_cb, on_partial=self._partial_cb)
         self.app.stop = self.stop_event
 
         def boot():

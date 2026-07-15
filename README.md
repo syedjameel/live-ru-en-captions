@@ -50,7 +50,9 @@ ru-en-captions --show-source   # also print the Russian
 
 `install.sh` adds **RU→EN Captions** to your apps menu, so it runs with no terminal at all.
 The window has the audio source, model, overlay font size, Start/Stop, a status line, and a
-scrolling transcript.
+scrolling transcript that shows **both tiers**, like the terminal and the overlay: committed
+English in white, and the provisional partial in grey italic at the bottom, rewritten in
+place until it firms up into white.
 
 The CLI is not going anywhere — it is still the right interface for `--selftest`,
 `--show-source` and debugging. The window is additive.
