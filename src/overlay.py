@@ -57,6 +57,7 @@ class CaptionOverlay:
         self.max_lines = max(1, max_lines)
         self.stop_event = stop_event or threading.Event()
         self.on_quit = on_quit
+        self._closed = False
         self._q: queue.Queue = queue.Queue()
         self._lines: List[str] = []   # one committed utterance each, newest last
         self._partial = ""
@@ -155,6 +156,10 @@ class CaptionOverlay:
         self.root.geometry(f"{self.width}x{h}+{self.root.winfo_x()}+{self.root.winfo_y()}")
 
     def _pump(self) -> None:
+        # after() callbacks outlive destroy(): one is always in flight when the bar is
+        # closed, and it would fire against dead widgets. Bail before touching anything.
+        if self._closed:
+            return
         if self.stop_event.is_set():
             # Only tear down the event loop if it is ours. As a Toplevel, quit() would
             # kill the GUI's loop out from under it.
@@ -201,8 +206,24 @@ class CaptionOverlay:
         self.root.after(100, self._pump)
 
     def close(self) -> None:
+        """Tear the bar down WITHOUT touching stop_event.
+
+        The event is shared with the app, so setting it here would stop capture as well --
+        turning the overlay off is a view change, not a shutdown.
+        """
+        self._closed = True
         try:
             self.root.destroy()
+        except Exception:
+            pass
+
+    def set_font_size(self, n: int) -> None:
+        if self._closed:
+            return
+        self.font_size = n
+        try:
+            self.lbl_committed.config(font=("DejaVu Sans", n, "bold"))
+            self.lbl_partial.config(font=("DejaVu Sans", max(12, int(n * 0.72))))
         except Exception:
             pass
 

@@ -182,6 +182,9 @@ class ControlWindow:
         tk.Checkbutton(r, text="Overlay on top", variable=self.var_overlay, bg=BG, fg=FG,
                        selectcolor="#22242c", activebackground=BG, activeforeground=FG,
                        highlightthickness=0).pack(side="left")
+        # Both take effect immediately while running, not only at the next Start.
+        self.var_overlay.trace_add("write", self._toggle_overlay)
+        self.var_font.trace_add("write", self._resize_overlay)
         self.var_source = tk.BooleanVar(value=False)
         tk.Checkbutton(r, text="Show Russian", variable=self.var_source, bg=BG, fg=FG,
                        selectcolor="#22242c", activebackground=BG, activeforeground=FG,
@@ -291,6 +294,42 @@ class ControlWindow:
 
     # -- lifecycle ---------------------------------------------------------
 
+    def _make_overlay(self):
+        from .overlay import create as create_overlay
+
+        ov = create_overlay(
+            self.var_font.get(), 0.85, "bottom", self.stop_event, 3,
+            master=self.root, on_quit=self._stop,
+        )
+        if ov:
+            ov.start_pump()
+        return ov
+
+    def _toggle_overlay(self, *_):
+        """React while running, not only at Start.
+
+        The checkbox used to be read once, in _start(), so unticking it mid-run did
+        nothing at all -- the bar stayed on screen with no way to dismiss it short of
+        stopping. Settings that are only sampled at launch are a lie the moment the
+        window lets you change them afterwards.
+        """
+        if not self.app:
+            return  # idle: the box is just a preference for the next Start
+        want = self.var_overlay.get()
+        if want and not self.overlay:
+            self.overlay = self._make_overlay()
+            self.app.overlay = self.overlay
+        elif not want and self.overlay:
+            # Detach from the pipeline BEFORE destroying, so the worker thread cannot
+            # reach for a widget that is on its way out.
+            ov, self.overlay = self.overlay, None
+            self.app.overlay = None
+            ov.close()
+
+    def _resize_overlay(self, *_):
+        if self.overlay:
+            self.overlay.set_font_size(self.var_font.get())
+
     def _reset_buttons(self):
         self.btn_start.config(state="normal")
         self.btn_stop.config(state="disabled")
@@ -311,14 +350,7 @@ class ControlWindow:
 
         cfg = AsrConfig(model=self.var_model.get())
         if self.var_overlay.get():
-            from .overlay import create as create_overlay
-
-            self.overlay = create_overlay(
-                self.var_font.get(), 0.85, "bottom", self.stop_event, 3,
-                master=self.root, on_quit=self._stop,
-            )
-            if self.overlay:
-                self.overlay.start_pump()
+            self.overlay = self._make_overlay()
 
         # The dropdown shows a human label; parec needs the pulse source name.
         device = self._label_to_name.get(self.var_device.get(), "@DEFAULT_MONITOR@")
