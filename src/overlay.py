@@ -46,6 +46,8 @@ class CaptionOverlay:
         position: str = "bottom",
         stop_event: Optional[threading.Event] = None,
         max_lines: int = MAX_LINES,
+        master=None,
+        on_quit=None,
     ):
         import tkinter as tk
 
@@ -54,12 +56,17 @@ class CaptionOverlay:
         self.position = position
         self.max_lines = max(1, max_lines)
         self.stop_event = stop_event or threading.Event()
+        self.on_quit = on_quit
         self._q: queue.Queue = queue.Queue()
         self._lines: List[str] = []   # one committed utterance each, newest last
         self._partial = ""
         self._drag = (0, 0)
 
-        self.root = tk.Tk()
+        # A process gets exactly one Tk root. When the GUI owns it we must be a Toplevel
+        # child; a second Tk() breaks in confusing ways (dead widgets, two event loops
+        # fighting over the main thread).
+        self.owns_root = master is None
+        self.root = tk.Tk() if self.owns_root else tk.Toplevel(master)
         self.root.title("captions")
         self.root.configure(bg=BG)
 
@@ -100,8 +107,26 @@ class CaptionOverlay:
         for w in (frame, self.lbl_committed, self.lbl_partial):
             w.bind("<Button-1>", self._grab)
             w.bind("<B1-Motion>", self._move)
+            w.bind("<Button-3>", self._menu)
+
+        # Right-click menu: the bar has no titlebar (that is what keeps it from stealing
+        # focus), so this is the only place to put controls on it.
+        self._popup = tk.Menu(self.root, tearoff=0)
+        self._popup.add_command(label="Quit", command=self._quit)
 
         self._set_text("", "waiting for audio…")
+
+    def _menu(self, e):
+        try:
+            self._popup.tk_popup(e.x_root, e.y_root)
+        finally:
+            self._popup.grab_release()
+
+    def _quit(self):
+        if self.on_quit:
+            self.on_quit()
+        else:
+            self.stop_event.set()
 
     # -- thread-safe input -------------------------------------------------
 
@@ -131,7 +156,12 @@ class CaptionOverlay:
 
     def _pump(self) -> None:
         if self.stop_event.is_set():
-            self.root.quit()
+            # Only tear down the event loop if it is ours. As a Toplevel, quit() would
+            # kill the GUI's loop out from under it.
+            if self.owns_root:
+                self.root.quit()
+            else:
+                self.close()
             return
         try:
             while True:
@@ -166,23 +196,35 @@ class CaptionOverlay:
             pass
         self.root.after(100, self._pump)
 
-    def run(self) -> None:
-        """Own the main thread until stop_event is set. Tk requires this."""
+    def start_pump(self) -> None:
+        """Begin polling. Use this when someone else owns the mainloop."""
         self.root.after(100, self._pump)
+
+    def close(self) -> None:
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
+
+    def run(self) -> None:
+        """Own the main thread until stop_event is set. Tk requires this.
+
+        Only valid when we created the root; under a GUI, call start_pump() instead and
+        let its mainloop drive us.
+        """
+        self.start_pump()
         try:
             self.root.mainloop()
         except KeyboardInterrupt:
             self.stop_event.set()
         finally:
-            try:
-                self.root.destroy()
-            except Exception:
-                pass
+            self.close()
 
 
 def create(font_size: int, opacity: float, position: str,
            stop_event: threading.Event,
-           max_lines: int = MAX_LINES) -> Optional["CaptionOverlay"]:
+           max_lines: int = MAX_LINES,
+           master=None, on_quit=None) -> Optional["CaptionOverlay"]:
     """Build the overlay, or return None with a clear reason.
 
     Never fatal: a missing display or toolkit should cost you the overlay, not the
@@ -199,7 +241,8 @@ def create(font_size: int, opacity: float, position: str,
         log.warning("tkinter missing (apt install python3-tk); overlay disabled")
         return None
     try:
-        return CaptionOverlay(font_size, opacity, position, stop_event, max_lines)
+        return CaptionOverlay(font_size, opacity, position, stop_event, max_lines,
+                              master=master, on_quit=on_quit)
     except Exception as e:
         log.warning("overlay unavailable (%s); continuing without it", e)
         return None

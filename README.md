@@ -18,10 +18,11 @@ One command. Checks prerequisites, creates a venv, installs pinned deps, fetches
 models, builds the translation model, and self-tests the machine. Idempotent — re-running
 skips whatever is already done.
 
-Then:
+Then either launch **RU→EN Captions** from your apps menu, or:
 
 ```bash
-.venv/bin/ru-en-captions
+.venv/bin/ru-en-captions --gui      # control window
+.venv/bin/ru-en-captions --overlay  # terminal + caption bar, no window
 ```
 
 ### Requirements
@@ -37,12 +38,29 @@ through a 2GB download.
 ## Use
 
 ```bash
+ru-en-captions --gui           # control window: settings, start/stop, live captions
 ru-en-captions                 # captures the default sink's monitor
 ru-en-captions --overlay       # + big always-on-top caption bar
 ru-en-captions --selftest      # check this machine, and how fast
 ru-en-captions --list-devices  # show PulseAudio sources
 ru-en-captions --show-source   # also print the Russian
 ```
+
+### Control window (`--gui`)
+
+`install.sh` adds **RU→EN Captions** to your apps menu, so it runs with no terminal at all.
+The window has the audio source, model, overlay font size, Start/Stop, a status line, and a
+scrolling transcript.
+
+The CLI is not going anywhere — it is still the right interface for `--selftest`,
+`--show-source` and debugging. The window is additive.
+
+Two things worth knowing, because both are easy to get wrong:
+
+- **Start returns in ~50ms.** The ~4s model load (a minute on first run) happens on a
+  worker thread; doing it inline would freeze the window mid-click and look like a crash.
+- **The overlay is a Toplevel child of the window, not a second `tk.Tk()`.** A process gets
+  exactly one Tk root, and a second one fails in confusing ways.
 
 Useful knobs if `--selftest` says you are tight on speed: `--beam 1`, `--min-chunk 2.0`,
 `--model small`.

@@ -122,6 +122,17 @@ step "installing the app"
 VENV_PATH="$VENV" uv pip install --python "$VPY" -q -e . --no-deps
 ok "ru-en-captions -> $VENV/bin/ru-en-captions"
 
+# A .desktop entry must carry absolute paths, and those differ per machine -- so it is
+# generated here rather than shipped pre-broken.
+step "desktop launcher"
+APPS="$HOME/.local/share/applications"
+mkdir -p "$APPS"
+sed -e "s|@VENV@|$VENV|g" -e "s|@ROOT@|$ROOT|g" \
+    "$ROOT/desktop/ru-en-captions.desktop.in" > "$APPS/ru-en-captions.desktop"
+chmod +x "$APPS/ru-en-captions.desktop"
+command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" 2>/dev/null || true
+ok "\"RU→EN Captions\" added to your app grid"
+
 # -------------------------------------------------------------------- verify
 step "self-test (downloads the ~1.6GB ASR model on first run)"
 "$VENV/bin/ru-en-captions" --selftest || die "self-test failed - see above"
@@ -130,10 +141,8 @@ cat <<EOF
 
   Run it:
 
-      $VENV/bin/ru-en-captions
-
-  or put it on your PATH:
-
-      source $VENV/bin/activate && ru-en-captions
+      Apps menu  ->  "RU→EN Captions"          (no terminal needed)
+      $VENV/bin/ru-en-captions --gui           (same thing)
+      $VENV/bin/ru-en-captions --overlay       (terminal + caption bar)
 
 EOF

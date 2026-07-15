@@ -50,9 +50,14 @@ AUDIO_QUEUE_MAX = 1000
 
 
 class App:
-    def __init__(self, cfg: AsrConfig, device: str, show_source: bool, overlay=None):
+    def __init__(self, cfg: AsrConfig, device: str, show_source: bool, overlay=None,
+                 on_status=None, on_caption=None):
         self.render = Renderer(show_source=show_source)
         self.overlay = overlay  # optional on-screen bar; terminal output is unaffected
+        # Optional sinks for a GUI. Both are called from worker threads, so anything
+        # touching a toolkit must marshal to its own thread.
+        self.on_status = on_status
+        self.on_caption = on_caption
         self.audio_q: queue.Queue = queue.Queue(maxsize=AUDIO_QUEUE_MAX)
         self.stop = threading.Event()
         self.device = device
@@ -110,6 +115,8 @@ class App:
                 self.render.committed(upd.committed_en, upd.final_ru)
                 if self.overlay:
                     self.overlay.push_committed(upd.committed_en)
+                if self.on_caption:
+                    self.on_caption(upd.committed_en, upd.final_ru)
             elif upd.partial_en:
                 self.render.partial(upd.partial_en)
                 if self.overlay:
@@ -127,7 +134,19 @@ class App:
 
     # -- lifecycle ---------------------------------------------------------
 
-    def run(self) -> int:
+    def _status(self, msg: str) -> None:
+        if self.on_status:
+            self.on_status(msg)
+
+    def start(self) -> None:
+        """Load models and start capturing. Blocks for the model load (~4s, or a minute
+        on first run) but does NOT run an event loop -- the caller owns that.
+
+        Split out from run() so a GUI can call this on a worker thread and keep its
+        window responsive; otherwise clicking Start would freeze the app for the whole
+        load and look like a crash.
+        """
+        self._status("loading models…")
         self.render.info("loading models (first run downloads ~1.6GB)…")
         t0 = time.perf_counter()
         self.pipeline = Pipeline(self.cfg)
@@ -146,7 +165,10 @@ class App:
         self._worker = threading.Thread(target=self._worker_loop, name="pipeline", daemon=True)
         self._worker.start()
         self.capture.start()
+        self._status(f"listening ({sink})")
 
+    def run(self) -> int:
+        self.start()
         try:
             if self.overlay:
                 # Tk must own the main thread, so it takes over the idle loop. Everything
@@ -225,6 +247,8 @@ def main(argv=None) -> int:
     ap.add_argument("--min-chunk", type=float, default=1.0,
                     help="seconds of audio per ASR update")
     ap.add_argument("--show-source", action="store_true", help="also print the Russian")
+    ap.add_argument("--gui", action="store_true",
+                    help="open the control window (settings, start/stop, live captions)")
     ap.add_argument("--overlay", action="store_true",
                     help="show captions in an always-on-top bar as well as the terminal")
     ap.add_argument("--overlay-font-size", type=int, default=28, metavar="N")
@@ -248,6 +272,11 @@ def main(argv=None) -> int:
         from .selftest import run as run_selftest
 
         return run_selftest(model=args.model, beam=args.beam)
+
+    if args.gui:
+        from .gui import run as run_gui
+
+        return run_gui(args)
 
     cfg = AsrConfig(model=args.model, beam_size=args.beam, min_chunk=args.min_chunk)
     app = App(cfg, args.device, args.show_source)
