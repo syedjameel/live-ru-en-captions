@@ -1,0 +1,18 @@
+# Windows-only additions. Install alongside requirements.txt:
+#   uv pip install -r requirements.txt -r requirements-windows.txt
+#
+# These exist because WASAPI hands over the endpoint's native format and converts
+# nothing -- unlike parec on Linux, where PulseAudio does it server-side for free.
+
+# PortAudio fork adding WASAPI loopback. Plain PyAudio cannot capture system output.
+PyAudioWPatch==0.2.12.8
+
+# Resampling: the endpoint's native rate (usually 48k) -> the 16k Whisper needs.
+# Stateful streaming resampler, so chunk boundaries do not leave filter discontinuities.
+soxr==1.1.0
+
+# Mute detection. Optional: without it, muted() returns None ("unknown") and the app
+# simply stays quiet rather than warning. A muted output silences its loopback and
+# produces no captions with no error anywhere, so it earns its place.
+pycaw==20240210
+comtypes==1.4.12

@@ -244,7 +244,7 @@ Anything needing a GPU lives in `--selftest` instead.
 | | |
 |---|---|
 | **Linux** (PulseAudio / PipeWire) | **Supported.** This is what it is developed and tested on. |
-| **Windows** (WASAPI loopback) | **Not yet.** The seam exists; the backend does not. |
+| **Windows** (WASAPI loopback) | **EXPERIMENTAL — never been run.** Written blind; see below. |
 | **macOS** | No. CoreAudio has no loopback; it needs a virtual device such as BlackHole. |
 
 Capture lives behind one contract, so adding a platform means writing one file:
@@ -255,9 +255,28 @@ LoopbackCapture (supervisor.py)   platform-independent: blocks, ring, respawn,
         +-- Devices  }  base.py protocols
         +-- Reader   }
                 |
-                +-- pulse.py    PulseAudio / PipeWire  (Linux)    implemented
-                +-- wasapi.py   WASAPI loopback        (Windows)  not yet
+                +-- pulse.py    PulseAudio / PipeWire  (Linux)    works
+                +-- wasapi.py   WASAPI loopback        (Windows)  experimental
 ```
+
+### Windows
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+**This has never been run on a Windows machine.** It is written against verified APIs and
+plausible, not working-until-proven. Expect to debug — `src/capture/wasapi.py` ends with a
+checklist and a ranked list of what is most likely wrong.
+
+What is verified: every dependency has a `win_amd64` wheel, the backend satisfies the same
+protocols as the Linux one, and the resampler arithmetic is measured (48k→16k converges to
+0.333324 with a fixed ~20ms filter buffer, no drift over 10 minutes). What is not verified
+is everything that only hardware can answer.
+
+If captions never appear, start with `--selftest`: `loopback capture` should report
+63000–64000 bytes in 2s. Roughly half means the resample ratio is wrong; zero means the
+endpoint never opened.
 
 Everything above capture — VAD, ASR, MT, overlay, GUI — is already platform-independent,
 and every Windows dependency has a `win_amd64` wheel (ctranslate2, onnxruntime,
